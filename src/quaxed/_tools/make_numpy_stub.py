@@ -682,7 +682,7 @@ def _add_type_ignores(text: str, /) -> str:
         |^\s+\w+:\s+.*                    # Indented parameter line
         |^\s*\).*                         # Closing-paren / return-type continuation
         )
-        .*\b(?:Callable|ndarray|DType\b(?!Like)|_np\.dtype|Tracer)  # Unparameterized generic
+        .*\b(?:Callable|ndarray|DType\b(?!Like)|Tracer)  # Unparameterized generic
         (?!\[)                             # Not followed by [
         """,
         re.VERBOSE,
@@ -846,6 +846,31 @@ def _add_device_type_ignores(text: str, /) -> str:
     return "\n".join(result)
 
 
+def _parametrize_np_dtype(text: str, /) -> str:
+    """Write a bare ``_np.dtype`` annotation as ``_np.dtype[Any]``.
+
+    jax 0.12's ``_ScalarType`` protocol annotates with the unparameterized
+    class. Whether mypy flags that depends on the interpreter it runs under, so
+    a ``type: ignore`` is unused on one and required on another; ``[Any]`` is
+    clean on both. The ``dtype = _np.dtype`` alias is not an annotation and is
+    left alone.
+
+    Args:
+        text: The stub text to process.
+
+    Returns
+    -------
+        The stub text with ``_np.dtype`` annotations parameterized.
+
+    Examples
+    --------
+        >>> _parametrize_np_dtype("def dtype(self) -> _np.dtype: ...")
+        'def dtype(self) -> _np.dtype[Any]: ...'
+
+    """
+    return re.sub(r"(-> |: )_np\.dtype\b(?!\[)", r"\1_np.dtype[Any]", text)
+
+
 def _qualify_shadowed_bool(text: str, /) -> str:
     """Qualify a bare ``bool`` annotation as ``builtins.bool``.
 
@@ -958,6 +983,7 @@ def generate_numpy_stub(output: Path, /) -> None:
     text = _add_specific_import_ignores(text)
     text = _add_device_type_ignores(text)
     text = _qualify_shadowed_bool(text)
+    text = _parametrize_np_dtype(text)
     text = _add_missing_return_types(text)
     text = _add_type_ignores(text)
     text = _fix_scalar_type_protocol(text)
