@@ -2,6 +2,10 @@ ci:
   autoupdate_schedule: "quarterly"
   autoupdate_commit_msg: "👷: update pre-commit hooks"
   autofix_commit_msg: "🎨: pre-commit fixes"
+  # graphify-update rebuilds the committed code graph. pre-commit.ci runs every hook
+  # over every file on Linux, and the graph is not byte-reproducible across platforms,
+  # so there it would either fail or autofix-commit a reshuffled graph on every PR.
+  skip: [graphify-update]
 
 default_stages: [pre-commit, pre-push]
 
@@ -25,12 +29,14 @@ repos:
     rev: "v6.0.0"
     hooks:
       - id: check-added-large-files
+        exclude: ^graphify-out/graph\.json$
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-symlinks
       - id: check-yaml
       - id: debug-statements
       - id: end-of-file-fixer
+        exclude: ^graphify-out/graph\.json$
       - id: mixed-line-ending
       - id: name-tests-test
         args: ["--pytest-test-first"]
@@ -83,6 +89,7 @@ repos:
     rev: "v3.9.9"
     hooks:
       - id: prettier
+        exclude: ^graphify-out/graph\.json$
         types_or: [yaml, markdown, html, css, scss, javascript, json]
         args: [--prose-wrap=always]
 
@@ -90,6 +97,7 @@ repos:
     rev: "v2.4.3"
     hooks:
       - id: codespell
+        exclude: ^graphify-out/graph\.json$
         args: ["--toml", "pyproject.toml"]
         additional_dependencies: ["tomli"]
 
@@ -109,6 +117,45 @@ repos:
 
   - repo: local
     hooks:
+      # Keeps the committed code graph (graphify-out/graph.json) in step with the code.
+      # Like a formatter: if the graph changed, stage it and commit again.
+      # Skip once with `SKIP=graphify-update git commit ...`.
+      # The `graphifyy==` pin below is the only one in the repo: the drift workflow and the
+      # docs read the version back out of this file.
+      - id: graphify-update
+        name: graphify update
+        language: python
+        # graphifyy requires >=3.11.5,<3.15, and `language: python` otherwise builds the hook's
+        # environment with whatever Python the hook runner itself is on. On a runner using 3.15 the
+        # install fails with a pip error naming no version at all, and the contributor gets no graph
+        # and no clue. Pin a version inside that range, and use the same one in `uvx --python` in
+        # the drift workflow. (On this repository 3.11 to 3.15 build the same graph.)
+        language_version: python3.12
+        additional_dependencies: ["graphifyy==0.9.119"]
+        # Two jobs in one Python call, so there is no `env` to be missing on Windows and no
+        # per-clone setup to forget: register the merge driver, then rebuild. The driver points at
+        # this hook environment's own interpreter, and is rewritten on every commit, so a cache
+        # that was cleaned heals itself at the next one. A failed `git config` stops the commit
+        # (check_call) rather than leaving the driver silently missing. No `: ` inside the string (a YAML plain
+        # scalar), hence `dict(...)` rather than a `{...}` literal. `chr(39)` and `chr(92)` are a single
+        # quote and a backslash: the path is quoted for the shell git runs the driver in, with forward
+        # slashes on Windows, and the entry itself is double-quoted so cannot hold either.
+        entry:
+          python -c "import os, subprocess, sys; subprocess.check_call(['git',
+          'config', '--local', 'merge.graphify.name', 'graphify graph.json union
+          merge']); subprocess.check_call(['git', 'config', '--local',
+          'merge.graphify.driver', chr(39) + sys.executable.replace(chr(92),
+          '/') + chr(39) + ' -m graphify merge-driver %O %A %B']);
+          sys.exit(subprocess.call(['graphify', 'update', '.', '--force'],
+          env=dict(os.environ, PYTHONHASHSEED='0')))"
+        pass_filenames: false
+        # Fires even on a commit that only deletes files, which would otherwise leave the deleted
+        # code in the graph. Makes any `exclude:` here inert.
+        always_run: true
+        # default_stages includes pre-push: without this the hook runs a second full rebuild on
+        # every push, which can only repeat what the commit hook already enforced.
+        stages: [pre-commit]
+
       - id: disallow-caps
         name: Disallow improper capitalization
         language: pygrep

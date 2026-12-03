@@ -1,0 +1,10 @@
+# Fixes what graphify indexes, so every rebuild -- here, in CI, in a fresh clone --
+# produces the same graph. `graphify update` has no `--code-only` flag and the scope
+# `extract --code-only` used lives in an untracked cache, so the scope has to be
+# committed here instead.
+#
+# Only the package source is indexed. Tests, benchmarks, docs, skills, workflows and
+# config are out, along with every Markdown, YAML and image file, so the graph answers
+# questions about the library and not about its scaffolding.
+/*
+!/src/
